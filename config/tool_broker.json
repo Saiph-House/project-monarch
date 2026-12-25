@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project Monarch Local Tool Broker Allowlist",
+  "version": "1.0.0_bare_metal_sovereign",
+  "description": "Zero-trust allowlist configuration for unprivileged local AI model tool brokerage on Project Monarch edge nodes.",
+  "policy_metadata": {
+    "schema_revision": 1,
+    "node_id": "monarch-node-opi5p-002",
+    "project_id": "00000000-0000-4000-a000-000000000118",
+    "authority_epoch": 1,
+    "policy_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "network_boundary": {
+    "local_model_socket": "http://127.0.0.1:11434",
+    "network_egress_mode": "DENIED",
+    "allow_cloud_fallback": false,
+    "bound_interfaces": [
+      "lo0",
+      "127.0.0.1"
+    ]
+  },
+  "allowed_tool_capabilities": [
+    {
+      "capability_id": "tool_local_doc_reader",
+      "description": "Read-only document inspection scoped to active project enclave",
+      "permitted_paths": [
+        "/workspace/knowledge/*",
+        "/workspace/artifacts/*"
+      ],
+      "access_level": "READ_ONLY",
+      "enforce_mime_types": [
+        "text/plain",
+        "text/markdown",
+        "application/json",
+        "application/pdf"
+      ]
+    },
+    {
+      "capability_id": "tool_vector_retrieval",
+      "description": "Local SQLite / pgvector semantic search against Project Memex",
+      "target_database": "captains_log_index.json",
+      "access_level": "QUERY_ONLY",
+      "max_passages_returned": 10
+    },
+    {
+      "capability_id": "tool_controlled_editor",
+      "description": "Sandboxed scratchpad file compilation and formatting",
+      "permitted_paths": [
+        "/workspace/scratch/*"
+      ],
+      "access_level": "SCRATCH_WRITE",
+      "require_human_signoff_for_outbox": true
+    },
+    {
+      "capability_id": "tool_shem_accessibility_linter",
+      "description": "Track 02 Shem logic QA for WCAG 2.2 AA and Section 508 compliance",
+      "access_level": "EXECUTE_LINTER",
+      "ruleset": "17_laws_stealth_feral_logic"
+    }
+  ],
+  "denied_operations": {
+    "arbitrary_shell_execution": true,
+    "network_socket_creation": true,
+    "package_installation": true,
+    "master_key_access": true,
+    "unprompted_outbound_http": true,
+    "production_database_mutation": true
+  },
+  "resource_envelopes": {
+    "max_context_ceiling_tokens": 8192,
+    "max_output_tokens": 2048,
+    "max_concurrent_inferences": 1,
+    "request_timeout_seconds": 60,
+    "cgroup_memory_limit": "16G"
+  }
+}

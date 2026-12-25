@@ -1,0 +1,121 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "Project Monarch - PGMQ Hopper & Daemon Health",
+    "tags": ["monarch", "pgmq", "telemetry", "systemd"],
+    "timezone": "utc",
+    "schemaVersion": 36,
+    "version": 1,
+    "refresh": "5s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Hopper Queue Lag (Messages Waiting)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "expr": "sum by (queue_name) (pgmq_queue_length{project=\"monarch\"})",
+            "legendFormat": "{{queue_name}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "custom": { "drawStyle": "line", "lineInterpolation": "smooth" },
+            "unit": "short"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Oldest Unprocessed Message Age (Velocity-Induced Shearing Risk)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+        "targets": [
+          {
+            "expr": "pgmq_oldest_message_age_seconds{project=\"monarch\"}",
+            "legendFormat": "{{queue_name}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "custom": { "drawStyle": "line" },
+            "unit": "s",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "yellow", "value": 30 },
+                { "color": "red", "value": 60 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "title": "Daemon Execution Throughput & Error Rate",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "expr": "rate(monarch_worker_tasks_processed_total[1m])",
+            "legendFormat": "Processed: {{daemon_name}}"
+          },
+          {
+            "expr": "rate(monarch_worker_tasks_failed_total[1m])",
+            "legendFormat": "Failed: {{daemon_name}}"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Hardware Kill-Switch & Solenoid Relay Status",
+        "type": "stat",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "targets": [
+          {
+            "expr": "solenoid_splice_relay_state{pin=\"17\"}",
+            "legendFormat": "GPIO Pin 17 State"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "mappings": [
+              { "type": "value", "options": { "0": { "text": "AIR-GAPPED (SEVERED)", "color": "red" }, "1": { "text": "ACTIVE (CONNECTED)", "color": "green" } } }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "prometheus_rules": {
+    "groups": [
+      {
+        "name": "monarch_hopper_alerts",
+        "rules": [
+          {
+            "alert": "VelocityInducedShearingRisk",
+            "expr": "pgmq_oldest_message_age_seconds{queue_name=~\"pgmq_track_.*\"} > 45",
+            "for": "15s",
+            "labels": { "severity": "warning" },
+            "annotations": {
+              "summary": "High latency in PGMQ task queue {{ $labels.queue_name }}",
+              "description": "Messages waiting over 45s without worker pickup. Risk of consumer drift."
+            }
+          },
+          {
+            "alert": "SolenoidSpliceTriggered",
+            "expr": "solenoid_splice_relay_state == 0",
+            "for": "0s",
+            "labels": { "severity": "critical" },
+            "annotations": {
+              "summary": "Level 0 Hardware Kill-Switch Tripped!",
+              "description": "GPIO Pin 17 dropped current to SRD-05VDC-SL-C relay. Physical air-gap enforced."
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

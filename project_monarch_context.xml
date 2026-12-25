@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project_context_override id="PROJECT_MONARCH_CORE" parent_master="command_center_master_context.xml" version="1.0.0" last_audited="2026-12-25T01:18:00-05:00">
+  <metadata>
+    <owner>James Jerrell Hood (jameshood118)</owner>
+    <entity>Saiph House LLC (EIN: 42-4369705)</entity>
+    <governance_standard>S.A.F.E.H.O.O.D. / Human OS Manifest v13.0.0 / global_coding_baseline.xml v1.2.0</governance_standard>
+    <context_filename>project_monarch_context.xml</context_filename>
+    <repository>project-monarch</repository>
+    <local_path>/home/jameshood118/projects/project-monarch</local_path>
+    <active_branch>main</active_branch>
+    <runtime_stack>PostgreSQL + pgmq / Python 3.12 / TypeScript / systemd</runtime_stack>
+    <current_status>BOOTSTRAPPED_LOCAL</current_status>
+    <nomenclature_policy>Bare-metal engineering terminology only. Deprecated external terms are excluded.</nomenclature_policy>
+    <append_only_invariant status="ENFORCED">
+      <rule>Never delete, truncate, or overwrite prior delta_log entries. Append new timestamped entries chronologically.</rule>
+    </append_only_invariant>
+  </metadata>
+
+  <saiph_mode_governance id="gov_project_monarch">
+    <purpose>Durable PostgreSQL pgmq task queue, Track 02 sanitizer worker, Track 03 synthesis/CAD worker, RLS policies, and Prometheus monitoring for bare-metal edge execution.</purpose>
+    <git_branch_gate>Branch off origin/main as jhood/&lt;feature-slug&gt; once remote is attached. Never commit directly to main.</git_branch_gate>
+    <feature_exit_pr_gate>Run bash scripts/precheck.sh before committing or switching repos.</feature_exit_pr_gate>
+  </saiph_mode_governance>
+
+  <repository_map captured_at="2026-12-25T01:18:00-05:00">
+    <dir path="sql/">pgmq_hopper_migration.sql, supabase_rls_policies.sql, test_rth_reputation_trigger.sql</dir>
+    <dir path="workers/">shem_worker_daemon_v2.py (Track 02 sanitizer), synth_worker_daemon_v2.py (Track 03 synthesis/CAD)</dir>
+    <dir path="scripts/">install_monarch_services.sh, precheck.sh</dir>
+    <dir path="monitoring/">pgmq_prometheus_dashboard.json</dir>
+    <dir path="config/">tool_broker.json, witchfinder.config.ts</dir>
+    <dir path="tests/">april-approved-reporter.ts, heist_manager_arbitration.py, layer2_transfer_speed_harness.py, test_rls_disengagement.py</dir>
+    <dir path="archive/v1/">shem_worker_daemon.py, synth_worker_daemon.py (superseded)</dir>
+  </repository_map>
+
+  <ordered_execution_roadmap id="project_monarch_roadmap" last_updated="2026-12-25T01:18:00-05:00" status="ACTIVE">
+    <step order="1" id="PM-01_BOOTSTRAP" status="COMPLETED">Separated 15 queue/worker/config/test files out of feral-podcast/scripts/ and initialized Git + precheck.sh + context XML.</step>
+    <step order="2" id="PM-02_RECONCILE_SQL_AND_V2" status="NEXT_UP">Reconcile tasks/artifacts columns, idempotency_key UNIQUE constraint, and pgmq_dlq queue creation in sql/pgmq_hopper_migration.sql with workers/*.py; fix synth_worker_daemon_v2.py choices list AttributeError and redacted endpoint default; strip stale comments.</step>
+    <step order="3" id="PM-03_UPDATE_SYSTEMD" status="QUEUED">Update scripts/install_monarch_services.sh to reference v2 worker paths and coordinate solenoid_splice_listener.py path in osgood-rupert-box.</step>
+    <step order="4" id="PM-04_LIVE_PGMQ_SMOKE" status="QUEUED">Verify end-to-end migration and worker polling against a local PostgreSQL + pgmq container.</step>
+  </ordered_execution_roadmap>
+
+  <delta_log>
+    <entry version="1.0.0" timestamp="2026-12-25T01:18:00-05:00">Bootstrapped standalone project-monarch repository after relocating queue, worker, SQL, monitoring, config, and test files from feral-podcast/scripts/.</entry>
+  </delta_log>
+</project_context_override>

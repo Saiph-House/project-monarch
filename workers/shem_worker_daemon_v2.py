@@ -46,7 +46,7 @@ DB_URI = os.getenv("DATABASE_URL", "postgresql://monarch:monarch_pass@localhost:
 QUEUE_NAME = "pgmq_track_02_shem"
 DLQ_QUEUE_NAME = "pgmq_dlq"
 POLL_INTERVAL_SEC = int(os.getenv("POLL_INTERVAL_SEC", "2"))
-VT_VISIBILITY_TIMEOUT_SEC = int(os.getenv("VISIBILITY_TIMEOUT_SEC", "60"))
+VT_VISIBILITY_TIMEOUT_SEC = int(os.getenv("VISIBILITY_TIMEOUT_SEC", "300"))
 WORKER_ID = os.getenv("WORKER_ID", f"shem-worker-v2-{os.getpid()}")
 
 # Global shutdown flag

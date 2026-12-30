@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Project Monarch: Track 03 Synth Worker Daemon v2 (pgmq_track_03_synth)
+Project Monarch: Track 03 Shaun Worker Daemon v2 (pgmq_track_03_shaun)
 ----------------------------------------------------------------------
 Poller and execution daemon for Track 03 of the Wake-Mux Task Hopper.
 Handles local LLM synthesis (Mistral NeMo 12B via llama.cpp API/GGUF)
@@ -36,14 +36,14 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] [Track03-Synth-v2] %(message)s",
     handlers=[logging.StreamHandler(sys.stdout)]
 )
-logger = logging.getLogger("synth_worker_v2")
+logger = logging.getLogger("shaun_worker_v2")
 
 # Configuration via Environment Variables
 DB_URI = os.getenv("DATABASE_URL", "postgresql://monarch:monarch_pass@localhost:5432/monarch_db")
-QUEUE_NAME = os.getenv("PGMQ_QUEUE", "pgmq_track_03_synth")
+QUEUE_NAME = os.getenv("PGMQ_QUEUE", "pgmq_track_03_shaun")
 DLQ_NAME = os.getenv("PGMQ_DLQ", "pgmq_dlq")
-WORKER_ID = os.getenv("WORKER_ID", f"synth-worker-v2-{os.getpid()}")
-VT_SECONDS = int(os.getenv("VISIBILITY_TIMEOUT", "120"))
+WORKER_ID = os.getenv("WORKER_ID", f"shaun-worker-v2-{os.getpid()}")
+VT_SECONDS = int(os.getenv("VISIBILITY_TIMEOUT_SEC", "300"))
 POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "2.0"))
 LLAMA_CPP_ENDPOINT = os.getenv("LLAMA_CPP_ENDPOINT", "http://127.0.0.1:8080/v1/chat/completions")
 OPENSCAD_BIN = os.getenv("OPENSCAD_BIN", "/usr/bin/openscad")
@@ -375,7 +375,7 @@ def process_message(conn, msg: Dict[str, Any]):
                 aggregate_id,
                 artifact_type,
                 json.dumps({"metadata": meta, "sha256": sha256_hash}),
-                "pgmq_track_03_synth",
+                "pgmq_track_03_shaun",
                 sha256_hash,
                 json.dumps({
                     "worker_id": WORKER_ID,

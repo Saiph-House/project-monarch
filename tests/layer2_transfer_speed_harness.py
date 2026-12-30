@@ -2,7 +2,7 @@
 """
 S.A.F.E.H.O.O.D. 4.9.2 - Layer 2 Novel-Domain Transfer Speed Benchmark Harness (NTH-02)
 Target Substrate: Orange Pi 5 Plus (BEEFY-002) / Local ARM64 Edge Node
-Execution Lane: Track 02 (pgmq_track_02_shem) & Track 03 (pgmq_track_03_synth)
+Execution Lane: Track 02 (pgmq_track_02_shem) & Track 03 (pgmq_track_03_shaun)
 
 Evaluates the elapsed time required to construct a functional mental model when 
 encountering a genuinely unfamiliar system, protocol, or TTRPG rules engine.

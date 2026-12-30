@@ -2,7 +2,7 @@
 # ==============================================================================
 # Project Monarch - Systemd Service Unit Installation & Deployment Script
 # Configures auto-restarting systemd unit files for:
-#   1. solenoid-splice-listener.service (Level 0 Hardware Kill-Switch)
+#   1. solenoid-splice-listener.service (Level 0 Hardware Kill-Switch; source: osgood-rupert-box/scripts/solenoid_splice_listener.py)
 #   2. shem-worker-daemon.service         (Track 02: Regex Soldering & Accessibility)
 #   3. synth-worker-daemon.service        (Track 03: Local LLM & OpenSCAD CAD)
 # ==============================================================================
@@ -78,13 +78,13 @@ Type=simple
 User=monarch
 Group=monarch
 WorkingDirectory=/opt/monarch/daemons
-ExecStart=/usr/bin/python3 /opt/monarch/daemons/shem_worker_daemon.py
+ExecStart=/usr/bin/python3 /opt/monarch/daemons/shem_worker_daemon_v2.py
 Restart=always
 RestartSec=5s
 
 # Environment Variables
 Environment=PYTHONUNBUFFERED=1
-Environment=DATABASE_URL=postgresql://monarch_app:monarch_secure_pass@localhost:5432/monarch_db
+EnvironmentFile=/etc/monarch/monarch.env
 Environment=WORKER_ID=shem-worker-node-01
 Environment=POLL_INTERVAL_SEC=1.0
 
@@ -119,13 +119,13 @@ Type=simple
 User=monarch
 Group=monarch
 WorkingDirectory=/opt/monarch/daemons
-ExecStart=/usr/bin/python3 /opt/monarch/daemons/synth_worker_daemon.py
+ExecStart=/usr/bin/python3 /opt/monarch/daemons/synth_worker_daemon_v2.py
 Restart=always
 RestartSec=5s
 
 # Environment Variables
 Environment=PYTHONUNBUFFERED=1
-Environment=DATABASE_URL=postgresql://monarch_app:monarch_secure_pass@localhost:5432/monarch_db
+EnvironmentFile=/etc/monarch/monarch.env
 Environment=WORKER_ID=synth-worker-node-01
 Environment=LLAMA_CPP_HOST=http://127.0.0.1:8080
 Environment=OPENSCAD_BIN=/usr/bin/openscad

@@ -23,7 +23,13 @@ import re
 import signal
 import logging
 import hashlib
+from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
+
+try:
+    from workers import staged_envelope_pgmq_adapter as adapter
+except ImportError:
+    import staged_envelope_pgmq_adapter as adapter
 
 # Database connection library (supports psycopg2 / psycopg v3)
 try:
@@ -48,6 +54,7 @@ DLQ_QUEUE_NAME = "pgmq_dlq"
 POLL_INTERVAL_SEC = int(os.getenv("POLL_INTERVAL_SEC", "2"))
 VT_VISIBILITY_TIMEOUT_SEC = int(os.getenv("VISIBILITY_TIMEOUT_SEC", "300"))
 WORKER_ID = os.getenv("WORKER_ID", f"shem-worker-v2-{os.getpid()}")
+FLIGHT_RECORDER_PATH = Path(os.getenv("FLIGHT_RECORDER_PATH", "/var/log/monarch/flight_recorder.jsonl"))
 
 # Global shutdown flag
 shutdown_requested = False
@@ -200,24 +207,62 @@ def quarantine_poison_pill(conn, msg_id: int, reason: str, raw_envelope: Any) ->
         logger.error(f"Failed to route msg_id {msg_id} to DLQ: {e}", exc_info=True)
 
 
+def _emit_shem_event(workflow_id: str, event_type: str, state: str, payload: Dict[str, Any]) -> None:
+    try:
+        adapter.append_flight_recorder(
+            FLIGHT_RECORDER_PATH,
+            adapter.ProductionEventEnvelope(
+                event_id=f"evt-shem-{int(time.time() * 1000)}",
+                workflow_id=workflow_id,
+                parent_contract_id=None,
+                event_type=event_type,
+                skill_name="track_02_shem",
+                state=state,
+                attempt=1,
+                sequence=1,
+                timestamp=adapter.utc_now_iso(),
+                payload=payload,
+            ),
+        )
+    except OSError as exc:
+        logger.warning(f"Flight recorder write skipped: {exc}")
+
+
 def process_shem_task(conn, msg: Dict[str, Any]) -> bool:
     """
     Executes Track 02 logic on a dequeued PGMQ message.
-    Includes defensive parsing, Sand Filter transformations, and atomic state updates.
+    Verifies StagedEnvelope wire headers when present, runs FSM self-healing
+    with max_retries=3, emits flight_recorder.jsonl events, and repacks
+    outbound Track 02 -> Track 03 payloads with a verified sha256_8 header.
     """
     msg_id = msg["msg_id"]
-    envelope = msg["message"]
-    
-    if not isinstance(envelope, dict):
+    raw_msg = msg["message"]
+    envelope = raw_msg
+
+    # Unpack 3-part StagedEnvelope wire string when present
+    if isinstance(raw_msg, str) and "=== STAGE_HEADER ===" in raw_msg:
+        try:
+            unpacked = adapter.unpack_and_strip(raw_msg)
+            envelope = unpacked["data_payload"]
+        except ValueError as e:
+            reason = str(e)
+            _emit_shem_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+            quarantine_poison_pill(conn, msg_id, reason, raw_msg)
+            return False
+    elif not isinstance(envelope, dict):
         try:
             envelope = json.loads(envelope)
         except Exception as e:
-            quarantine_poison_pill(conn, msg_id, f"Invalid JSON syntax: {e}", str(envelope))
+            reason = f"Invalid JSON syntax: {e}"
+            _emit_shem_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+            quarantine_poison_pill(conn, msg_id, reason, str(envelope))
             return False
 
     is_valid, validation_msg = validate_mutation_contract(envelope)
     if not is_valid:
-        quarantine_poison_pill(conn, msg_id, f"Contract Validation Failed: {validation_msg}", envelope)
+        reason = f"Contract Validation Failed: {validation_msg}"
+        _emit_shem_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+        quarantine_poison_pill(conn, msg_id, reason, envelope)
         return False
 
     request_id = envelope["request_id"]
@@ -236,14 +281,70 @@ def process_shem_task(conn, msg: Dict[str, Any]) -> bool:
     accessibility_report = ShemTransformer.lint_wcag_section508({
         "content": soldered_content
     })
+    o_ring_status = "PASS" if accessibility_report["compliant"] else "OPCODE_ORING_STOP"
+    solder_seal = (
+        raw_payload.get("solder_seal")
+        or f'<inert_payload verification="solder_applied">{soldered_content}</inert_payload>'
+    )
 
-    # Step 3: Compute artifact cryptographic hash
+    # Step 3: Validate StagedEnvelope data_payload & run FSM (max_retries=3)
+    stage_payload = {
+        "solder_seal": solder_seal,
+        "o_ring_status": o_ring_status,
+        "fsm_state": "01_RECEIVED",
+        "request_id": request_id,
+    }
+    staged_env, _ = adapter.pack_staged_envelope(
+        bridge_id=request_id,
+        sequence_id=1,
+        origin_step="track_02_shem",
+        destination_step="track_03_shaun",
+        data_payload=stage_payload,
+    )
+    pkt = adapter.build_pgmq_packet(
+        staged_env,
+        workflow_id=request_id,
+        source="shem_worker_v2",
+        queue=QUEUE_NAME,
+    )
+    fsm_result = adapter.run_fsm_with_repair(
+        pkt,
+        max_retries=3,
+        flight_recorder_path=FLIGHT_RECORDER_PATH,
+    )
+    if fsm_result["status"] != "CONTRACT_ACCEPTED":
+        reason = fsm_result.get("reason") or "ERR_FSM_DEAD_LETTER"
+        quarantine_poison_pill(conn, msg_id, reason, envelope)
+        return False
+
+    # Repack verified Track 02 -> Track 03 handoff wire string
+    handoff_data = {
+        **envelope,
+        "solder_seal": solder_seal,
+        "o_ring_status": o_ring_status,
+        "fsm_state": "CONTRACT_ACCEPTED",
+        "fsm_state": "CONTRACT_ACCEPTED",
+        "payload": {
+            **raw_payload,
+            "content": soldered_content,
+            "solder_seal": solder_seal,
+            "o_ring_status": o_ring_status,
+        },
+    }
+    handoff_env, handoff_wire = adapter.pack_staged_envelope(
+        bridge_id=request_id,
+        sequence_id=2,
+        origin_step="track_02_shem",
+        destination_step="track_03_shaun",
+        data_payload=handoff_data,
+    )
+
+    # Step 4: Compute artifact cryptographic hash
     artifact_bytes = soldered_content.encode("utf-8")
     sha256_hash = hashlib.sha256(artifact_bytes).hexdigest()
 
-    # Step 4: Write Database Updates Atomically with Upsert Fallback
+    # Step 5: Write Database Updates Atomically with Upsert Fallback
     with conn.cursor() as cursor:
-        # Check task existence or UPSERT to prevent orphaned artifacts
         cursor.execute(
             """
             INSERT INTO tasks (
@@ -263,17 +364,18 @@ def process_shem_task(conn, msg: Dict[str, Any]) -> bool:
         row = cursor.fetchone()
         task_id = row[0]
 
-        # Insert Processed Output Artifact
         artifact_payload = json.dumps({
             "soldered_content": soldered_content,
             "solder_transformations": solder_count,
-            "accessibility_linting": accessibility_report
+            "accessibility_linting": accessibility_report,
+            "handoff_sha256_8": handoff_env["stage_header"]["sha256_8"],
+            "handoff_wire": handoff_wire,
         })
 
         cursor.execute(
             """
             INSERT INTO artifacts (
-                artifact_id, task_id, artifact_type, content_payload, 
+                artifact_id, task_id, artifact_type, content_payload,
                 source_origin, cryptographic_hash, provenance_metadata
             ) VALUES (
                 gen_random_uuid(), %s, 'shem_soldered_doc', %s::jsonb,
@@ -289,24 +391,23 @@ def process_shem_task(conn, msg: Dict[str, Any]) -> bool:
                     "processor": "ShemTransformer_v2_SandFilter",
                     "solder_count": solder_count,
                     "accessibility_compliant": accessibility_report["compliant"],
-                    "sand_filter_applied": True
+                    "sand_filter_applied": True,
+                    "handoff_sha256_8": handoff_env["stage_header"]["sha256_8"],
                 })
             )
         )
         artifact_id = cursor.fetchone()[0]
 
-        # Update Task to Completed
         cursor.execute(
             """
-            UPDATE tasks 
-            SET status = 'completed', 
+            UPDATE tasks
+            SET status = 'completed',
                 updated_at = NOW()
             WHERE task_id = %s;
             """,
             (task_id,)
         )
 
-        # Archive PGMQ message cleanly
         cursor.execute(
             "SELECT pgmq.archive(%s, %s);",
             (QUEUE_NAME, msg_id)

@@ -156,7 +156,8 @@ def execute_llm_synthesis(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], byte
             resp_json = json.loads(resp_bytes.decode("utf-8"))
             elapsed = time.time() - start_time
 
-            raw_content = resp_json.get("choices", [{}])[0].get("message", {}).get("content", "")
+            choices = resp_json.get("choices") or [{}]
+            raw_content = (choices[0] if isinstance(choices[0], dict) else {}).get("message", {}).get("content", "")
             
             # Post-synthesis Sand Filter
             sanded_content, output_solder_count = SandFilterEngine.solder(raw_content)

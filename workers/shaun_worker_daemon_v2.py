@@ -25,10 +25,22 @@ import subprocess
 import tempfile
 import urllib.request
 import urllib.error
+from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 
-import psycopg2
-from psycopg2.extras import RealDictCursor
+try:
+    from workers import staged_envelope_pgmq_adapter as adapter
+except ImportError:
+    import staged_envelope_pgmq_adapter as adapter
+
+try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+    HAS_PSYCOPG2 = True
+except ImportError:
+    psycopg2 = None
+    RealDictCursor = None
+    HAS_PSYCOPG2 = False
 
 # Configure logging
 logging.basicConfig(
@@ -47,6 +59,7 @@ VT_SECONDS = int(os.getenv("VISIBILITY_TIMEOUT_SEC", "300"))
 POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "2.0"))
 LLAMA_CPP_ENDPOINT = os.getenv("LLAMA_CPP_ENDPOINT", "http://127.0.0.1:8080/v1/chat/completions")
 OPENSCAD_BIN = os.getenv("OPENSCAD_BIN", "/usr/bin/openscad")
+FLIGHT_RECORDER_PATH = Path(os.getenv("FLIGHT_RECORDER_PATH", "/var/log/monarch/flight_recorder.jsonl"))
 
 # Global graceful shutdown flag
 shutdown_requested = False
@@ -299,24 +312,77 @@ def quarantine_poison_pill(conn, msg_id: int, raw_message: Any, reason: str):
         logger.error(f"Failed to quarantine msg_id={msg_id}: {e}")
 
 
+def _emit_shaun_event(workflow_id: str, event_type: str, state: str, payload: Dict[str, Any]) -> None:
+    try:
+        adapter.append_flight_recorder(
+            FLIGHT_RECORDER_PATH,
+            adapter.ProductionEventEnvelope(
+                event_id=f"evt-shaun-{int(time.time() * 1000)}",
+                workflow_id=workflow_id,
+                parent_contract_id=None,
+                event_type=event_type,
+                skill_name="track_03_shaun",
+                state=state,
+                attempt=1,
+                sequence=1,
+                timestamp=adapter.utc_now_iso(),
+                payload=payload,
+            ),
+        )
+    except OSError as exc:
+        logger.warning(f"Flight recorder write skipped: {exc}")
+
+
 def process_message(conn, msg: Dict[str, Any]):
     """
     Processes a single PGMQ message governed by Common Mutation Contract payload envelope.
+    Verifies Track 02 StagedEnvelope headers via unpack_and_strip() when present and
+    fails closed to pgmq_dlq on tampered checksums or malformed headers.
     """
     msg_id = msg["msg_id"]
     read_count = msg["read_ct"]
-    payload = msg["message"]
+    raw_msg = msg["message"]
+    payload = raw_msg
+    stage_header: Optional[Dict[str, Any]] = None
 
-    if not isinstance(payload, dict):
+    _emit_shaun_event(f"msg-{msg_id}", "STATE_ENTER", "01_RECEIVED", {"msg_id": msg_id, "read_ct": read_count})
+
+    if isinstance(raw_msg, str) and "=== STAGE_HEADER ===" in raw_msg:
+        try:
+            unpacked = adapter.unpack_and_strip(raw_msg)
+            stage_header = unpacked["stage_header"]
+            payload = unpacked["data_payload"]
+            _emit_shaun_event(
+                f"msg-{msg_id}",
+                "VERIFY_PASS",
+                "04_VERIFY",
+                {"sha256_8": stage_header.get("sha256_8")},
+            )
+        except ValueError as e:
+            reason = str(e)
+            _emit_shaun_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+            quarantine_poison_pill(conn, msg_id, raw_msg, reason)
+            return
+    elif not isinstance(payload, dict):
         try:
             payload = json.loads(payload)
         except Exception:
-            quarantine_poison_pill(conn, msg_id, payload, "Invalid JSON syntax in message body")
+            reason = "Invalid JSON syntax in message body"
+            _emit_shaun_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+            quarantine_poison_pill(conn, msg_id, payload, reason)
             return
 
     logger.info(f"Processing msg_id={msg_id} (read_ct={read_count})")
 
-    # Validate Common Mutation Contract envelope
+    # Enforce solder seal validation when envelope declares staged metadata
+    if stage_header is not None or "solder_seal" in payload or "o_ring_status" in payload:
+        valid_stage, stage_err = adapter.validate_data_payload(payload)
+        if not valid_stage:
+            reason = stage_err or "ERR_GLASS_WALL_VIOLATION"
+            _emit_shaun_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+            quarantine_poison_pill(conn, msg_id, raw_msg, reason)
+            return
+
     schema_revision = payload.get("schema_revision")
     request_id = payload.get("request_id")
     operation = payload.get("operation")
@@ -326,7 +392,9 @@ def process_message(conn, msg: Dict[str, Any]):
     task_data = payload.get("payload", {})
 
     if not all([schema_revision, request_id, operation, project_id, aggregate_id]):
-        quarantine_poison_pill(conn, msg_id, payload, "Missing required Common Mutation Contract envelope keys")
+        reason = "Missing required Common Mutation Contract envelope keys"
+        _emit_shaun_event(f"msg-{msg_id}", "DLQ_ROUTE", "DEAD_LETTER", {"reason": reason})
+        quarantine_poison_pill(conn, msg_id, payload, reason)
         return
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -381,7 +449,8 @@ def process_message(conn, msg: Dict[str, Any]):
                     "worker_id": WORKER_ID,
                     "operation": operation,
                     "schema_revision": schema_revision,
-                    "solder_applied": True
+                    "solder_applied": True,
+                    "stage_sha256_8": stage_header.get("sha256_8") if stage_header else None,
                 })
             )
         )
@@ -403,13 +472,19 @@ def process_message(conn, msg: Dict[str, Any]):
         cur.execute("SELECT * FROM pgmq.archive(%s, %s);", (QUEUE_NAME, msg_id))
 
         conn.commit()
+        _emit_shaun_event(
+            request_id,
+            "CONTRACT_ACCEPTED",
+            "CONTRACT_ACCEPTED",
+            {"aggregate_id": aggregate_id, "artifact_id": artifact_id, "revision": current_revision + 1},
+        )
         logger.info(f"Successfully completed aggregate_id={aggregate_id}, artifact_id={artifact_id}")
 
     except Exception as e:
         conn.rollback()
         logger.error(f"Error processing task aggregate_id={aggregate_id}: {e}", exc_info=True)
-        
-        # Mark task failed in database
+        _emit_shaun_event(request_id, "DLQ_ROUTE", "DEAD_LETTER", {"error": str(e)})
+
         try:
             with conn.cursor() as err_cur:
                 err_cur.execute(

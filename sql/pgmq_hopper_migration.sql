@@ -38,6 +38,7 @@ SELECT pgmq.create('pgmq_track_00_memex');     -- Memex / SQLite & Vector Retrie
 SELECT pgmq.create('pgmq_track_01_kernel');    -- Kernel Liveness & Hardware Tolerances
 SELECT pgmq.create('pgmq_track_02_shem');      -- Shem Logic, Regex Soldering & WCAG A11Y
 SELECT pgmq.create('pgmq_track_03_synth');     -- Local LLM Synthesis & OpenSCAD CAD
+SELECT pgmq.create('pgmq_dlq');                -- Dead Letter Queue (poison pills & contract failures)
 
 -- Reserved Hopper Expansion Queues
 SELECT pgmq.create('pgmq_expansion_sensor_mesh');        -- Remote Edge Environmental Sensor Mesh
@@ -47,7 +48,9 @@ SELECT pgmq.create('pgmq_expansion_actuator_dispatch');  -- Outbound Gate 2 Phys
 -- 4. Central Artifacts State Store Table
 CREATE TABLE IF NOT EXISTS artifacts (
     artifact_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id UUID NOT NULL,
+    session_id UUID,
+    task_id UUID,
+    aggregate_id UUID,
     artifact_type VARCHAR(64) NOT NULL,                   -- e.g. 'cad_stub', 'stl_mesh', 'wcag_alt_text', 'captains_log'
     content_payload JSONB NOT NULL DEFAULT '{}'::jsonb,   -- Core payload data or local URI storage pointer
     source_origin VARCHAR(128) NOT NULL,                  -- Worker node, agent ID, or human creator
@@ -75,9 +78,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     request_id UUID NOT NULL DEFAULT gen_random_uuid(),
     operation VARCHAR(128) NOT NULL,                       -- e.g. /projects/{id}/atus/publish, /offers/{id}/claim
     project_id UUID NOT NULL,                              -- Bound project enclave / processing domain
-    aggregate_id UUID NOT NULL,                            -- Opaque ID of target entity (atu_id, assignment_id)
+    aggregate_id UUID NOT NULL UNIQUE,                     -- Opaque ID of target entity (atu_id, assignment_id)
     expected_revision INT NOT NULL DEFAULT 0,              -- Optimistic concurrency control (CAS)
-    idempotency_key VARCHAR(64) NOT NULL,                  -- Scoped deduplication key (min 16 chars)
+    revision INT NOT NULL DEFAULT 0,                       -- Current optimistic-lock revision counter
+    idempotency_key VARCHAR(64) NOT NULL UNIQUE,           -- Scoped deduplication key (min 16 chars)
     actor_ref VARCHAR(128) NOT NULL,                       -- Authenticated identity reference
     purpose VARCHAR(128) NOT NULL,                         -- Operational purpose declaration
     authority_epoch INT NOT NULL DEFAULT 0,                -- Grants exclusive assignment authority epoch

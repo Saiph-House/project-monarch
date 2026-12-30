@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://saiphhouse.local/schemas/starship_protocol_dialogue.schema.json",
+  "title": "Starship Protocol Dialogue & Audio Stem Manifest Schema",
+  "description": "Draft 2020-12 contract for Wake-Mux Track 03 (TS-WAKEMUX-2026-V1) Socratic dialogue turns and local XTTS v2 / Piper stem rendering.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec",
+    "protocol",
+    "work_item_id",
+    "objective",
+    "target_formats",
+    "acoustic_baseline",
+    "loudness_target_lufs",
+    "tts_engine",
+    "verified_script_body",
+    "turns"
+  ],
+  "properties": {
+    "spec": { "type": "string", "const": "TS-WAKEMUX-2026-V1" },
+    "protocol": { "type": "string", "const": "STARSHIP_PROTOCOL_V1" },
+    "work_item_id": { "type": "string", "minLength": 1 },
+    "objective": { "type": "string", "minLength": 1 },
+    "target_formats": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["wav", "mp3"] }
+    },
+    "acoustic_baseline": { "type": "string", "minLength": 1 },
+    "loudness_target_lufs": { "type": "number", "enum": [-23, -14] },
+    "tts_engine": { "type": "string", "enum": ["xtts_v2", "piper"] },
+    "verified_script_body": { "type": "string", "minLength": 1 },
+    "turns": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/dialogue_turn" }
+    }
+  },
+  "$defs": {
+    "speaker_tag_enum": {
+      "type": "string",
+      "enum": ["ue_prime", "ue_admin", "ue_sage", "cd_cassie"]
+    },
+    "dialogue_turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turn_index",
+        "speaker_tag",
+        "host_slot",
+        "utterance_text",
+        "interrupt_authority_invoked"
+      ],
+      "properties": {
+        "turn_index": { "type": "integer", "minimum": 0 },
+        "speaker_tag": { "$ref": "#/$defs/speaker_tag_enum" },
+        "host_slot": {
+          "type": "string",
+          "enum": ["host_1_sovereign_pilot", "host_2_cassie_duck", "tripartite_persona"]
+        },
+        "tts_engine": { "type": "string", "enum": ["xtts_v2", "piper"] },
+        "utterance_text": { "type": "string", "minLength": 1 },
+        "non_lexical_cue": { "type": "string" },
+        "interrupt_authority_invoked": { "type": "boolean" },
+        "interrupt_target_turn": { "type": ["integer", "null"], "minimum": 0 },
+        "pause_ms_before": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "estimated_duration_ms": { "type": "integer", "minimum": 1 }
+      },
+      "if": {
+        "properties": { "interrupt_authority_invoked": { "const": true } },
+        "required": ["interrupt_authority_invoked"]
+      },
+      "then": {
+        "properties": {
+          "speaker_tag": { "const": "cd_cassie" },
+          "host_slot": { "const": "host_2_cassie_duck" },
+          "interrupt_target_turn": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["interrupt_target_turn"]
+      }
+    }
+  }
+}

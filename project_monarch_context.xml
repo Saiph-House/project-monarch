@@ -36,11 +36,12 @@
     <step order="1" id="PM-01_BOOTSTRAP" status="COMPLETED">Separated 15 queue/worker/config/test files out of feral-podcast/scripts/ and initialized Git + precheck.sh + context XML.</step>
     <step order="2" id="PM-02_RECONCILE_SQL_AND_V2" status="COMPLETED">Reconcile tasks/artifacts columns, idempotency_key UNIQUE constraint, and pgmq_dlq queue creation in sql/pgmq_hopper_migration.sql with workers/*.py; fix synth_worker_daemon_v2.py choices list AttributeError and redacted endpoint default; strip stale comments.</step>
     <step order="3" id="PM-03_UPDATE_SYSTEMD" status="COMPLETED">Update scripts/install_monarch_services.sh to reference v2 worker paths and coordinate solenoid_splice_listener.py path in osgood-rupert-box.</step>
-    <step order="4" id="PM-04_LIVE_PGMQ_SMOKE" status="NEXT_UP">Verify end-to-end migration and worker polling against a local PostgreSQL + pgmq container.</step>
+    <step order="4" id="PM-04_LIVE_PGMQ_SMOKE" status="COMPLETED">Verify end-to-end migration and worker polling against a local PostgreSQL + pgmq container.</step>
   </ordered_execution_roadmap>
 
   <delta_log>
     <entry version="1.0.0" timestamp="2026-12-25T01:18:00-05:00">Bootstrapped standalone project-monarch repository after relocating queue, worker, SQL, monitoring, config, and test files from feral-podcast/scripts/.</entry>
     <entry version="1.1.0" timestamp="2026-12-30T18:25:00Z">Merged PM-02 (PR #1, 6741ee8 / 1d66daa: pgmq_dlq, UNIQUE aggregate_id &amp; idempotency_key, revision column, nullable artifacts.session_id, empty choices[] guard) and PM-03 (PR #2, 4a55c04 / 5877e87: v2 ExecStart paths, EnvironmentFile=/etc/monarch/monarch.env, osgood-rupert-box listener comment). PM-04_LIVE_PGMQ_SMOKE set NEXT_UP.</entry>
+    <entry version="1.2.0" timestamp="2026-12-30T18:52:00Z">Merged PR #4 (afc186f / fcbc8a3: workers/staged_envelope_pgmq_adapter.py + tests/test_staged_envelope_pgmq_adapter.py, 4/4 OK) and PR #5 (66697e9 / 4b21061: vector extension name and deterministic uuid_generate_v5 fan-out aggregate_ids). Verified PM-04_LIVE_PGMQ_SMOKE against supabase_db_SAFEHOOD (postgres:17.6.1.095, pgmq 1.5.1, vector 0.8.0): 8 queues, 3-row approval fan-out, captains_log_entry artifact, pgmq_dlq send/read, and PRECHECK_PASS. PM-01 through PM-04 are COMPLETED.</entry>
   </delta_log>
 </project_context_override>

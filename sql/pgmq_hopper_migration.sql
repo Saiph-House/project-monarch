@@ -8,7 +8,7 @@
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE EXTENSION IF NOT EXISTS "pgmq";
-CREATE EXTENSION IF NOT EXISTS "pgvector";
+CREATE EXTENSION IF NOT EXISTS "vector";
 
 -- 2. State & Topology Enumerations
 DO $$ BEGIN
@@ -123,7 +123,7 @@ BEGIN
             input_artifact_ids, payload
         ) VALUES (
             NEW.session_id, 'pgmq_expansion_actuator_dispatch', 'gate_fan_out', 'pending',
-            '/actuators/dispatch', NEW.project_id, NEW.aggregate_id, md5(NEW.task_id::text || '_actuator'),
+            '/actuators/dispatch', NEW.project_id, uuid_generate_v5(NEW.task_id, 'actuator'), md5(NEW.task_id::text || '_actuator'),
             NEW.actor_ref, 'physical_actuator_dispatch', NEW.authority_epoch, NEW.policy_digest,
             NEW.input_artifact_ids, jsonb_build_object('action', 'dispatch_to_actuators', 'approved_by', NEW.approval_metadata->>'operator_id')
         );
@@ -136,7 +136,7 @@ BEGIN
             input_artifact_ids, payload
         ) VALUES (
             NEW.session_id, 'pgmq_track_02_shem', 'gate_fan_out', 'pending',
-            '/docs/compile_spec', NEW.project_id, NEW.aggregate_id, md5(NEW.task_id::text || '_spec'),
+            '/docs/compile_spec', NEW.project_id, uuid_generate_v5(NEW.task_id, 'spec'), md5(NEW.task_id::text || '_spec'),
             NEW.actor_ref, 'spec_sheet_compilation', NEW.authority_epoch, NEW.policy_digest,
             NEW.input_artifact_ids, jsonb_build_object('action', 'compile_spec_pdf', 'approved_by', NEW.approval_metadata->>'operator_id')
         );

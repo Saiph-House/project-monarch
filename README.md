@@ -9,7 +9,7 @@ Early baseline under active reconciliation. Files are tracked here for versioned
 ## Structure
 
 * `sql/` — PostgreSQL + `pgmq` queue migrations, RLS policies, and trigger tests.
-* `workers/` — Track 02 sanitizer worker (`shem_worker_daemon_v2.py`) and Track 03 synthesis/CAD worker (`synth_worker_daemon_v2.py`).
+* `workers/` — Track 02 sanitizer worker (`shem_worker_daemon_v2.py`) and Track 03 synthesis/CAD worker (`shaun_worker_daemon_v2.py`).
 * `scripts/` — Service installation helper and `precheck.sh` validation gate.
 * `monitoring/` — Prometheus dashboard configuration for `pgmq` queues.
 * `config/` — Tool broker and static audit configuration files.

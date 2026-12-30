@@ -3,8 +3,10 @@
 # Project Monarch - Systemd Service Unit Installation & Deployment Script
 # Configures auto-restarting systemd unit files for:
 #   1. solenoid-splice-listener.service (Level 0 Hardware Kill-Switch; source: osgood-rupert-box/scripts/solenoid_splice_listener.py)
-#   2. shem-worker-daemon.service         (Track 02: Regex Soldering & Accessibility)
-#   3. synth-worker-daemon.service        (Track 03: Local LLM & OpenSCAD CAD)
+#   2. alp-worker-daemon.service        (Track 00: ALP Memory Bus & Context Lookup)
+#   3. hce-worker-daemon.service        (Track 01: HCE Thermal & RAM Monitor)
+#   4. shem-worker-daemon.service       (Track 02: Shem Regex Soldering & Accessibility)
+#   5. shaun-worker-daemon.service      (Track 03: Shaun Local LLM & OpenSCAD CAD)
 # ==============================================================================
 
 set -euo pipefail
@@ -12,11 +14,9 @@ set -euo pipefail
 INSTALL_DIR="/opt/monarch/daemons"
 SERVICE_DIR="/etc/systemd/system"
 MONARCH_USER="monarch"
-MONARCH_GROUP="monarch"
 
 echo "=== Initializing Project Monarch Systemd Setup ==="
 
-# Ensure monarch service user and directory exist
 if ! id "$MONARCH_USER" &>/dev/null; then
     echo "[+] Creating system user $MONARCH_USER..."
     sudo useradd -r -s /usr/sbin/nologin -G gpio,dialout "$MONARCH_USER" || true
@@ -25,13 +25,9 @@ fi
 sudo mkdir -p "$INSTALL_DIR"
 sudo mkdir -p /var/log/monarch
 
-# ------------------------------------------------------------------------------
-# 1. Solenoid Splice Relay Listener Service (Level 0 Hardware Kill-Switch)
-# ------------------------------------------------------------------------------
 cat <<'EOF' | sudo tee "$SERVICE_DIR/solenoid-splice-listener.service" > /dev/null
 [Unit]
 Description=Project Monarch Solenoid Splice Listener Daemon (Level 0 Hardware Kill-Switch)
-Documentation=https://github.com/project-monarch/docs
 After=network.target
 Wants=network-online.target
 
@@ -43,18 +39,12 @@ WorkingDirectory=/opt/monarch/daemons
 ExecStart=/usr/bin/python3 /opt/monarch/daemons/solenoid_splice_listener.py
 Restart=always
 RestartSec=2s
-
-# Environment Variables
 Environment=PYTHONUNBUFFERED=1
 Environment=PUB_SUB_URL=tcp://127.0.0.1:5555
 Environment=RELAY_GPIO_PIN=17
-
-# Hardening & Security
 ProtectSystem=full
 ProtectHome=true
 NoNewPrivileges=false
-
-# Logging
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=solenoid-splice
@@ -63,13 +53,16 @@ SyslogIdentifier=solenoid-splice
 WantedBy=multi-user.target
 EOF
 
-# ------------------------------------------------------------------------------
-# 2. Track 02 SHEM Worker Daemon Service (Regex Soldering & Accessibility)
-# ------------------------------------------------------------------------------
-cat <<'EOF' | sudo tee "$SERVICE_DIR/shem-worker-daemon.service" > /dev/null
+install_worker_unit() {
+    local track="$1"
+    local desc="$2"
+    local script="$3"
+    local extra_env="${4:-}"
+    local extra_limits="${5:-}"
+
+    cat <<EOF | sudo tee "$SERVICE_DIR/${track}-worker-daemon.service" > /dev/null
 [Unit]
-Description=Project Monarch Track 02 SHEM Worker Daemon (Regex Soldering & Accessibility)
-Documentation=https://github.com/project-monarch/docs
+Description=${desc}
 After=network.target postgresql.service
 Wants=postgresql.service
 
@@ -78,95 +71,47 @@ Type=simple
 User=monarch
 Group=monarch
 WorkingDirectory=/opt/monarch/daemons
-ExecStart=/usr/bin/python3 /opt/monarch/daemons/shem_worker_daemon_v2.py
+ExecStart=/usr/bin/python3 /opt/monarch/daemons/${script}
 Restart=always
 RestartSec=5s
-
-# Environment Variables
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=/etc/monarch/monarch.env
-Environment=WORKER_ID=shem-worker-node-01
+Environment=WORKER_ID=${track}-worker-node-01
+Environment=PGMQ_QUEUE=pgmq_track_${track}
+Environment=VISIBILITY_TIMEOUT_SEC=300
 Environment=POLL_INTERVAL_SEC=1.0
-
-# Hardening & Process Safety
+${extra_env}
+${extra_limits}
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/log/monarch /tmp
 NoNewPrivileges=true
 PrivateTmp=true
-
-# Logging
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=shem-worker
+SyslogIdentifier=${track}-worker
 
 [Install]
 WantedBy=multi-user.target
 EOF
+    sudo chmod 644 "$SERVICE_DIR/${track}-worker-daemon.service"
+}
 
-# ------------------------------------------------------------------------------
-# 3. Track 03 Synth Worker Daemon Service (Local LLM & OpenSCAD Synthesis)
-# ------------------------------------------------------------------------------
-cat <<'EOF' | sudo tee "$SERVICE_DIR/synth-worker-daemon.service" > /dev/null
-[Unit]
-Description=Project Monarch Track 03 Synth Worker Daemon (Local LLM & OpenSCAD CAD)
-Documentation=https://github.com/project-monarch/docs
-After=network.target postgresql.service
-Wants=postgresql.service
+install_worker_unit "alp" "Project Monarch Track 00 ALP Worker Daemon (Memory Bus & Context)" "alp_worker_daemon_v2.py"
+install_worker_unit "hce" "Project Monarch Track 01 HCE Worker Daemon (Thermal & RAM Monitor)" "hce_worker_daemon_v2.py"
+install_worker_unit "shem" "Project Monarch Track 02 Shem Worker Daemon (Regex Soldering & Accessibility)" "shem_worker_daemon_v2.py"
+install_worker_unit "shaun" "Project Monarch Track 03 Shaun Worker Daemon (Local LLM & OpenSCAD CAD)" "shaun_worker_daemon_v2.py" \
+    $'Environment=LLAMA_CPP_HOST=http://127.0.0.1:8080\nEnvironment=OPENSCAD_BIN=/usr/bin/openscad' \
+    $'LimitNOFILE=65536\nMemoryHigh=12G\nMemoryMax=16G'
 
-[Service]
-Type=simple
-User=monarch
-Group=monarch
-WorkingDirectory=/opt/monarch/daemons
-ExecStart=/usr/bin/python3 /opt/monarch/daemons/synth_worker_daemon_v2.py
-Restart=always
-RestartSec=5s
+# Fix canonical numbered queue names in generated unit files
+sudo sed -i 's/PGMQ_QUEUE=pgmq_track_alp/PGMQ_QUEUE=pgmq_track_00_alp/' "$SERVICE_DIR/alp-worker-daemon.service"
+sudo sed -i 's/PGMQ_QUEUE=pgmq_track_hce/PGMQ_QUEUE=pgmq_track_01_hce/' "$SERVICE_DIR/hce-worker-daemon.service"
+sudo sed -i 's/PGMQ_QUEUE=pgmq_track_shem/PGMQ_QUEUE=pgmq_track_02_shem/' "$SERVICE_DIR/shem-worker-daemon.service"
+sudo sed -i 's/PGMQ_QUEUE=pgmq_track_shaun/PGMQ_QUEUE=pgmq_track_03_shaun/' "$SERVICE_DIR/shaun-worker-daemon.service"
 
-# Environment Variables
-Environment=PYTHONUNBUFFERED=1
-EnvironmentFile=/etc/monarch/monarch.env
-Environment=WORKER_ID=synth-worker-node-01
-Environment=LLAMA_CPP_HOST=http://127.0.0.1:8080
-Environment=OPENSCAD_BIN=/usr/bin/openscad
-Environment=POLL_INTERVAL_SEC=1.0
-
-# Resource Limits
-LimitNOFILE=65536
-MemoryHigh=12G
-MemoryMax=16G
-
-# Hardening & Process Safety
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/var/log/monarch /tmp
-NoNewPrivileges=true
-PrivateTmp=true
-
-# Logging
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=synth-worker
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-echo "[+] Setting permissions on unit files..."
 sudo chmod 644 "$SERVICE_DIR/solenoid-splice-listener.service"
-sudo chmod 644 "$SERVICE_DIR/shem-worker-daemon.service"
-sudo chmod 644 "$SERVICE_DIR/synth-worker-daemon.service"
-
-echo "[+] Reloading systemd daemon..."
 sudo systemctl daemon-reload
-
-echo "[+] Enabling systemd services for auto-restart on boot..."
-sudo systemctl enable solenoid-splice-listener.service
-sudo systemctl enable shem-worker-daemon.service
-sudo systemctl enable synth-worker-daemon.service
+sudo systemctl enable solenoid-splice-listener.service alp-worker-daemon.service hce-worker-daemon.service shem-worker-daemon.service shaun-worker-daemon.service
 
 echo "=== Systemd Service Installation Complete ==="
-echo "To start services:"
-echo "  sudo systemctl start solenoid-splice-listener shem-worker-daemon synth-worker-daemon"
-echo "To check status:"
-echo "  sudo systemctl status solenoid-splice-listener shem-worker-daemon synth-worker-daemon"

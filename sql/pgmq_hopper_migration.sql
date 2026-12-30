@@ -34,10 +34,10 @@ DO $$ BEGIN
 END $$;
 
 -- 3. Initialize PGMQ Queues (Wake-Mux Track Mapping & Reserved Expansion Slots)
-SELECT pgmq.create('pgmq_track_00_memex');     -- Memex / SQLite & Vector Retrieval
-SELECT pgmq.create('pgmq_track_01_kernel');    -- Kernel Liveness & Hardware Tolerances
+SELECT pgmq.create('pgmq_track_00_alp');     -- Memex / SQLite & Vector Retrieval
+SELECT pgmq.create('pgmq_track_01_hce');    -- Kernel Liveness & Hardware Tolerances
 SELECT pgmq.create('pgmq_track_02_shem');      -- Shem Logic, Regex Soldering & WCAG A11Y
-SELECT pgmq.create('pgmq_track_03_synth');     -- Local LLM Synthesis & OpenSCAD CAD
+SELECT pgmq.create('pgmq_track_03_shaun');     -- Local LLM Synthesis & OpenSCAD CAD
 SELECT pgmq.create('pgmq_dlq');                -- Dead Letter Queue (poison pills & contract failures)
 
 -- Reserved Hopper Expansion Queues

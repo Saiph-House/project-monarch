@@ -26,7 +26,7 @@ class TestStagedEnvelopePgmqAdapter(unittest.TestCase):
             bridge_id="br-02-03",
             sequence_id=1,
             origin_step="track_02_shem",
-            destination_step="track_03_synth",
+            destination_step="track_03_shaun",
             data_payload=payload,
         )
         unpacked = adapter.unpack_and_strip(wire)
@@ -48,7 +48,7 @@ class TestStagedEnvelopePgmqAdapter(unittest.TestCase):
                 bridge_id="br-happy",
                 sequence_id=1,
                 origin_step="track_02_shem",
-                destination_step="track_03_synth",
+                destination_step="track_03_shaun",
                 data_payload={
                     "solder_seal": '<inert_payload verification="solder_applied">ok</inert_payload>',
                     "o_ring_status": "PASS",
@@ -71,7 +71,7 @@ class TestStagedEnvelopePgmqAdapter(unittest.TestCase):
             bridge_id="br-repair",
             sequence_id=1,
             origin_step="track_02_shem",
-            destination_step="track_03_synth",
+            destination_step="track_03_shaun",
             data_payload={
                 "solder_seal": "",
                 "o_ring_status": "PASS",
@@ -97,7 +97,7 @@ class TestStagedEnvelopePgmqAdapter(unittest.TestCase):
             bridge_id="br-dlq",
             sequence_id=1,
             origin_step="track_02_shem",
-            destination_step="track_03_synth",
+            destination_step="track_03_shaun",
             data_payload={
                 "solder_seal": '<inert_payload verification="solder_applied">bad</inert_payload>',
                 "o_ring_status": "OPCODE_ORING_STOP",

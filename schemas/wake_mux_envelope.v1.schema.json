@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://saiphhouse.com/schemas/wake_mux_envelope.v1.schema.json",
+  "title": "WakeMuxEnvelopeV1",
+  "description": "Versioned handoff envelope allowing project-monarch (pgmq) to consume standalone wake-4p-lab outputs without hard coupling.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "event_type",
+    "timestamp",
+    "source",
+    "idempotency_key",
+    "payload"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "type": "string",
+      "const": "wake_mux.episode_state.recorded"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "version", "doi"],
+      "properties": {
+        "repo": { "type": "string", "const": "Saiph-House/wake-4p-lab" },
+        "version": { "type": "string" },
+        "doi": { "type": "string", "const": "10.5281/zenodo.25822790" }
+      }
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 8
+    },
+    "trace_id": {
+      "type": "string"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "channel_registry",
+        "scale_registry",
+        "thunderword_status",
+        "verification"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "examples": ["FW-I-05", "FW-I-07"]
+        },
+        "channel_registry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["CH_00_ALP", "CH_01_HCE", "CH_02_SHEM", "CH_03_SHAUN"],
+          "properties": {
+            "CH_00_ALP": { "type": "string" },
+            "CH_01_HCE": { "type": "string" },
+            "CH_02_SHEM": { "type": "string" },
+            "CH_03_SHAUN": { "type": "string" }
+          }
+        },
+        "scale_registry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["MACRO", "MESO", "MICRO"],
+          "properties": {
+            "MACRO": { "type": "string" },
+            "MESO": { "type": "string" },
+            "MICRO": { "type": "string" }
+          }
+        },
+        "thunderword_status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["detected", "notes"],
+          "properties": {
+            "detected": { "type": "boolean" },
+            "notes": { "type": "string" }
+          }
+        },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tp", "tn", "fp", "fn", "shuffled_null_mean"],
+          "properties": {
+            "tp": { "type": "integer", "minimum": 0 },
+            "tn": { "type": "integer", "minimum": 0 },
+            "fp": { "type": "integer", "minimum": 0 },
+            "fn": { "type": "integer", "minimum": 0 },
+            "shuffled_null_mean": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    }
+  }
+}

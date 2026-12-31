@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """
-Project Monarch: Zero-Dependency Front-Door Intent Sniffer for pgmq
------------------------------------------------------------------
+Project Monarch: Zero-Dependency Front-Door Intent Sniffer for pgmq (v2)
+----------------------------------------------------------------------
 Deterministic rule/regex router sitting ahead of The Hopper (pgmq).
 Pure Python 3.12+ standard library only (no Pydantic, LangChain, or LangSmith).
+
+Dual Threshold Architecture:
+  - Upstream ingress gate (< 0.65): immediate PAYLOAD_DROP to pgmq_dlq
+    before any LLM touches the packet (DEFAULT_CONFIDENCE_CUTOFF).
+  - Downstream verification gate (< 0.80): enforced by 04_VERIFY /
+    staged_envelope_pgmq_adapter.py CRITIQUE -> REPAIR -> REVALIDATE
+    loop with max_retries=3 (DOWNSTREAM_VERIFY_CUTOFF).
 
 Routes already-soldered payloads to canonical Wake-Mux queues:
   - pgmq_track_00_alp
@@ -40,6 +47,12 @@ CANONICAL_QUEUES = frozenset({
 
 SOLDER_SEAL_PREFIX = '<inert_payload verification="solder_applied">'
 DEFAULT_CONFIDENCE_CUTOFF = 0.65
+DOWNSTREAM_VERIFY_CUTOFF = 0.80
+
+_GHOST_CHARS = ("\u200b", "\u200c", "\u200d", "\ufeff")
+_DOUBLE_BRACE_RE = re.compile(r"\{\{|\}\}")
+_PROCESS_STAGE_OPEN_RE = re.compile(r"\[PROCESS_STAGE\s*:", re.IGNORECASE)
+_UNWHITELISTED_WRAPPER_RE = re.compile(r"\[active_runtime_handler\]", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -63,7 +76,54 @@ _EXPLICIT_OVERRIDES: Dict[str, Tuple[str, str, str, str, float]] = {
     "/cad": ("cad_build", QUEUE_SHAUN, "sequential_chain", "pending", 1.0),
     "/publish": ("approval_required", QUEUE_ACTUATOR, "gate_fan_out", "pending_approval", 1.0),
     "/dispatch": ("approval_required", QUEUE_ACTUATOR, "gate_fan_out", "pending_approval", 1.0),
+    # Issue #17: Laundered MLIG command aliases
+    "/enterprise_auditor": ("shem_scrub", QUEUE_SHEM, "sequential_chain", "pending", 1.0),
+    "/operations_guide": ("shem_scrub", QUEUE_SHEM, "sequential_chain", "pending", 1.0),
+    "/constraint_engineer": ("shem_scrub", QUEUE_SHEM, "sequential_chain", "pending", 1.0),
+    "/executive_translator": ("synth_compile", QUEUE_SHAUN, "sequential_chain", "pending", 1.0),
+    "/cross_domain_synthesizer": ("synth_compile", QUEUE_SHAUN, "mixdown", "pending", 1.0),
+    "/diagnostic_trace": ("memex_retrieve", QUEUE_ALP, "sequential_chain", "pending", 1.0),
 }
+
+# Issue #17: mod_12 topology keyword routing (evaluated after pre-filters & overrides).
+_MOD12_TOPOLOGY_RULES: Tuple[Tuple[str, re.Pattern[str], str, str, str, str, float], ...] = (
+    (
+        "mod12_anti_gaslighting_basket_drop",
+        re.compile(r"\b(anti[_\s-]?gaslighting|basket[_\s-]?drop)\b", re.IGNORECASE),
+        "unknown_quarantine",
+        QUEUE_DLQ,
+        "sequential_chain",
+        "pending_approval",
+        1.0,
+    ),
+    (
+        "mod12_witchfinder_gate",
+        re.compile(r"\bwitchfinder\b", re.IGNORECASE),
+        "approval_required",
+        QUEUE_SHEM,
+        "gate_fan_out",
+        "pending_approval",
+        0.95,
+    ),
+    (
+        "mod12_braided_cognition",
+        re.compile(r"\bbraided\s+cognition\b", re.IGNORECASE),
+        "synth_compile",
+        QUEUE_SHAUN,
+        "mixdown",
+        "pending",
+        0.90,
+    ),
+    (
+        "mod12_grounded_archivist_translator",
+        re.compile(r"\b(grounded\s+archivist|universal\s+pilot\s+translator)\b", re.IGNORECASE),
+        "memex_retrieve",
+        QUEUE_ALP,
+        "sequential_chain",
+        "pending",
+        0.85,
+    ),
+)
 
 # Deterministic keyword/regex rules: (rule_name, pattern, intent_id, queue, topology, status, confidence)
 _REGEX_RULES: Tuple[Tuple[str, re.Pattern[str], str, str, str, str, float], ...] = (
@@ -151,6 +211,22 @@ def _extract_text(payload: Dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+def _check_structural_prefilters(text: str) -> str | None:
+    """Returns quarantine reason_code if text trips deterministic pre-filters."""
+    if any(ch in text for ch in _GHOST_CHARS):
+        return "ERR_GHOST_CHAR_DETECTED"
+    if _DOUBLE_BRACE_RE.search(text):
+        return "ERR_DOUBLE_BRACE_INJECTION"
+    if _UNWHITELISTED_WRAPPER_RE.search(text):
+        return "ERR_TOPOLOGY_OR_WRAPPER_VIOLATION"
+    opens = len(_PROCESS_STAGE_OPEN_RE.findall(text))
+    if opens > 0:
+        # Reject nested/mismatched [PROCESS_STAGE: ...] brackets
+        if text.count("[") != text.count("]") or opens > 1:
+            return "ERR_TOPOLOGY_OR_WRAPPER_VIOLATION"
+    return None
+
+
 def sniff_intent(
     payload: Dict[str, Any],
     *,
@@ -158,8 +234,8 @@ def sniff_intent(
 ) -> IntentDecision:
     """
     Classifies an already-soldered payload and returns an immutable IntentDecision.
-    Fail-closed: missing solder_seal routes to pgmq_dlq; low confidence never
-    silently enters Track 03 (pgmq_track_03_shaun).
+    Fail-closed: missing solder_seal or structural pre-filter violation routes to
+    pgmq_dlq; low confidence never silently enters Track 03 (pgmq_track_03_shaun).
     """
     if not isinstance(payload, dict):
         return IntentDecision(
@@ -184,7 +260,22 @@ def sniff_intent(
             matched_rule="solder_seal_gate",
         )
 
-    # 1. Explicit command override
+    text = _extract_text(payload)
+
+    # 0. Deterministic structural pre-filters (pre-regex)
+    prefilter_err = _check_structural_prefilters(text)
+    if prefilter_err is not None:
+        return IntentDecision(
+            intent_id="unknown_quarantine",
+            target_queue=QUEUE_DLQ,
+            topology_type="sequential_chain",
+            initial_status="pending_approval",
+            confidence_score=0.0,
+            reason_code=prefilter_err,
+            matched_rule="structural_prefilter",
+        )
+
+    # 1. Explicit command override (includes laundered MLIG aliases)
     raw_cmd = str(payload.get("command") or payload.get("intent") or "").strip().lower()
     cmd_token = raw_cmd.split()[0] if raw_cmd else ""
     if cmd_token in _EXPLICIT_OVERRIDES:
@@ -199,9 +290,21 @@ def sniff_intent(
             matched_rule=cmd_token,
         )
 
-    # 2. Optional caller-supplied confidence override
+    # 2. mod_12 topology mapping
+    for rule_name, pattern, intent_id, queue, topology, status, base_conf in _MOD12_TOPOLOGY_RULES:
+        if pattern.search(text):
+            return IntentDecision(
+                intent_id=intent_id,
+                target_queue=queue,
+                topology_type=topology,
+                initial_status=status,
+                confidence_score=base_conf,
+                reason_code="MOD12_TOPOLOGY_MATCH",
+                matched_rule=rule_name,
+            )
+
+    # 3. Optional caller-supplied confidence override + regex rules
     caller_conf = payload.get("confidence_score")
-    text = _extract_text(payload)
     topology_hint = str(payload.get("topology_type") or "").strip()
 
     for rule_name, pattern, intent_id, queue, topology, status, base_conf in _REGEX_RULES:
@@ -229,7 +332,7 @@ def sniff_intent(
                 matched_rule=rule_name,
             )
 
-    # 3. Fallback: never guess into Track 03
+    # 4. Fallback: never guess into Track 03
     return IntentDecision(
         intent_id="unknown_quarantine",
         target_queue=QUEUE_DLQ,
